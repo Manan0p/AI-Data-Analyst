@@ -108,6 +108,16 @@ class DataQualityReport(BaseModel):
     grain: str = "row"
     date_column: str | None = None
 
+class SegmentVerdict(BaseModel):
+    segment_name: str
+    dimension: str
+    revenue: float
+    profit: float | None = None
+    revenue_vs_avg_pct: float
+    profit_margin: float | None = None
+    verdict: str          # PASSING | AT_RISK | CRITICAL
+    verdict_reason: str
+
 class AutoAnalysisResponse(BaseModel):
     dataset_id: str
     executive_summary: str
@@ -122,6 +132,14 @@ class AutoAnalysisResponse(BaseModel):
     grain: str = "row"
     data_quality: DataQualityReport
     anomaly_note: str | None = None
+    performance_verdicts: list[SegmentVerdict] = Field(default_factory=list)
+    positive_findings: list[str] = Field(default_factory=list)
+    negative_findings: list[str] = Field(default_factory=list)
+    root_causes: list[str] = Field(default_factory=list)
+    prescriptions: list[str] = Field(default_factory=list)
+    analyst_verdict: str = "HEALTHY"    # HEALTHY | MIXED | AT_RISK | CRITICAL
+    trend_quality: str | None = None   # Improving | Stable | Declining
+    consecutive_decline_months: int = 0
     generated_at: str
     gemini_used: bool = False
     groq_used: bool = False

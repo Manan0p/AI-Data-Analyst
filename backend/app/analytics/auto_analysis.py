@@ -8,6 +8,7 @@ Vector, Gemini, or Groq are unavailable.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 from datetime import datetime, timezone
@@ -16,10 +17,30 @@ from typing import Any
 import pandas as pd
 
 from app.analytics.understanding import DataUnderstandingEngine, public_understanding
-from app.schemas.contracts import AutoAnalysisResponse, DataQualityReport, InsightCard
+from app.schemas.contracts import AutoAnalysisResponse, DataQualityReport, InsightCard, SegmentVerdict
 
 logger = logging.getLogger(__name__)
 
+
+def _sanitize_for_json(obj: Any) -> Any:
+    """Recursively convert numpy / pandas scalars into native Python types."""
+    if hasattr(obj, "item"):
+        try:
+            return obj.item()
+        except Exception:
+            pass
+    if isinstance(obj, dict):
+        return {str(k): _sanitize_for_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple, set)):
+        return [_sanitize_for_json(x) for x in obj]
+    if isinstance(obj, float) and (math.isnan(obj) or math.isinf(obj)):
+        return None
+    if hasattr(obj, "isoformat"):
+        try:
+            return obj.isoformat()
+        except Exception:
+            pass
+    return obj
 
 def _safe(value: Any) -> Any:
     if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
@@ -456,13 +477,140 @@ class DeterministicFallback:
                 "metric": f"{quality.total_rows:,}", "type": "stat", "importance": 0.5, "severity": "info",
             })
 
+        # --- Performance Verdict & Analyst Diagnostics Engine ---
+        verdicts: list[dict[str, Any]] = []
+        positive_findings: list[str] = []
+        negative_findings: list[str] = []
+        root_causes: list[str] = []
+        prescriptions: list[str] = []
+        trend_quality: str | None = None
+        consecutive_decline_months: int = 0
+
+        # Segment benchmarking across key dimensions
+        eval_dims = [d for d in [primary_dimension, next((c for c in dimensions if "category" in c.lower()), None), next((c for c in dimensions if "region" in c.lower() or "state" in c.lower()), None)] if d]
+        eval_dims = list(dict.fromkeys(eval_dims))[:3]
+        target_measure = revenue_col or (understanding["measures"][0] if understanding["measures"] else None)
+
+        if target_measure and target_measure in frame.columns:
+            for dim in eval_dims:
+                grouped_dim = _aggregate(frame, dim, target_measure)
+                if not grouped_dim.empty and len(grouped_dim) >= 2:
+                    mean_val = float(grouped_dim["sum"].mean())
+                    for idx, row in grouped_dim.head(6).iterrows():
+                        seg_name = str(idx)
+                        seg_rev = float(row["sum"])
+                        diff_pct = ((seg_rev - mean_val) / mean_val * 100) if mean_val > 0 else 0.0
+
+                        seg_profit = None
+                        profit_margin = None
+                        if profit_col and profit_col in frame.columns:
+                            p_sub = frame[frame[dim] == idx]
+                            seg_profit = _metric(p_sub, profit_col)
+                            if seg_profit is not None and seg_rev > 0:
+                                profit_margin = seg_profit / seg_rev
+
+                        # Determine verdict
+                        if profit_margin is not None and profit_margin < 0:
+                            v_status = "CRITICAL"
+                            v_reason = f"Loss-making segment ({_fmt_money(seg_profit)} profit, {_fmt_pct(profit_margin)} margin)."
+                        elif diff_pct < -15.0:
+                            v_status = "CRITICAL"
+                            v_reason = f"Underperforming peer average by {abs(diff_pct):.1f}%."
+                        elif diff_pct < 0.0:
+                            v_status = "AT_RISK"
+                            v_reason = f"Tracking slightly below benchmark ({diff_pct:.1f}% vs average)."
+                        else:
+                            v_status = "PASSING"
+                            v_reason = f"Outperforming peer average by +{diff_pct:.1f}%."
+
+                        verdicts.append({
+                            "segment_name": seg_name,
+                            "dimension": dim,
+                            "revenue": seg_rev,
+                            "profit": seg_profit,
+                            "revenue_vs_avg_pct": round(diff_pct, 1),
+                            "profit_margin": round(profit_margin, 4) if profit_margin is not None else None,
+                            "verdict": v_status,
+                            "verdict_reason": v_reason,
+                        })
+
+        # Categorize findings into positive / negative
+        passing_segments = [v for v in verdicts if v["verdict"] == "PASSING"]
+        critical_segments = [v for v in verdicts if v["verdict"] == "CRITICAL"]
+        at_risk_segments = [v for v in verdicts if v["verdict"] == "AT_RISK"]
+
+        for v in passing_segments[:4]:
+            margin_txt = f" with healthy {_fmt_pct(v['profit_margin'])} margin" if v['profit_margin'] is not None and v['profit_margin'] > 0 else ""
+            positive_findings.append(f"{v['dimension'].title()} '{v['segment_name']}' is outperforming peer average by +{v['revenue_vs_avg_pct']:.1f}% ({_fmt_money(v['revenue'])}{margin_txt}).")
+
+        for v in critical_segments[:4]:
+            negative_findings.append(f"{v['dimension'].title()} '{v['segment_name']}' is marked {v['verdict']}: {v['verdict_reason']}")
+
+        for v in at_risk_segments[:2]:
+            negative_findings.append(f"{v['dimension'].title()} '{v['segment_name']}' is softening: {v['verdict_reason']}")
+
+        # Analyze periodic trends (MoM / Consecutive declines)
+        if periods is not None and not periods.empty and len(periods) >= 3:
+            p_values = periods["sum"].tolist()
+            declines = 0
+            for i in range(len(p_values) - 1, 0, -1):
+                if p_values[i] < p_values[i - 1]:
+                    declines += 1
+                else:
+                    break
+            consecutive_decline_months = int(declines)
+            if declines >= 2:
+                trend_quality = "Declining"
+                negative_findings.append(f"Revenue has dropped for {declines} consecutive periods towards the close of the dataset.")
+                root_causes.append(f"Consecutive period contraction ({declines} periods in a row) points to demand erosion or inventory bottlenecks rather than one-off noise.")
+            elif p_values[-1] > p_values[0]:
+                trend_quality = "Improving"
+                positive_findings.append("Overall chronological trajectory is upward over the evaluated timeline.")
+            else:
+                trend_quality = "Stable"
+
+        # Formulate root causes & prescriptions
+        if critical_segments:
+            crit_names = ", ".join(f"'{c['segment_name']}'" for c in critical_segments[:2])
+            root_causes.append(f"Aggregate performance drag is primarily concentrated in {crit_names}.")
+            prescriptions.append(f"Conduct immediate price-elasticity review and cost audit on {crit_names} to restore baseline margins.")
+
+        discount_col = metric_columns.get("discount")
+        if discount_col and profit_col:
+            pair = frame[[discount_col, profit_col]].apply(pd.to_numeric, errors="coerce").dropna()
+            if len(pair) >= 3 and float(pair[discount_col].corr(pair[profit_col])) < -0.15:
+                root_causes.append(f"Heavy discounting in {discount_col} is actively cannibalizing net {profit_col}.")
+                prescriptions.append(f"Cap promotional discount depth on low-margin SKUs to protect unit economics.")
+
+        if passing_segments:
+            top_seg = passing_segments[0]
+            prescriptions.append(f"Scale marketing budget and inventory allocation behind {top_seg['dimension'].title()} '{top_seg['segment_name']}', which delivers top volume.")
+
+        # Determine overall analyst verdict
+        if len(critical_segments) >= 3 or (trend_quality == "Declining" and consecutive_decline_months >= 2):
+            analyst_verdict = "CRITICAL"
+        elif len(critical_segments) >= 1 or len(at_risk_segments) >= 2:
+            analyst_verdict = "AT_RISK"
+        elif len(at_risk_segments) >= 1:
+            analyst_verdict = "MIXED"
+        else:
+            analyst_verdict = "HEALTHY"
+
         return {
             "executive_summary": " ".join(summary_parts),
             "trend_story": cards[2]["body"] if len(cards) > 2 else None,
             "insight_cards": cards[:8],
-            "recommendations": list(dict.fromkeys(recommendations))[:6],
+            "recommendations": list(dict.fromkeys(recommendations + prescriptions))[:6],
             "actions": [{"priority": "high" if card.get("severity") == "critical" else "medium", "action": card.get("recommendation") or rec} for card, rec in zip(cards, list(dict.fromkeys(recommendations)))] if recommendations else [],
             "anomaly_note": next((card["body"] for card in cards if card.get("severity") in {"warning", "critical"}), None),
+            "performance_verdicts": verdicts[:12],
+            "positive_findings": positive_findings[:6],
+            "negative_findings": negative_findings[:6],
+            "root_causes": root_causes[:4],
+            "prescriptions": prescriptions[:4],
+            "analyst_verdict": analyst_verdict,
+            "trend_quality": trend_quality,
+            "consecutive_decline_months": consecutive_decline_months,
         }
 
 
@@ -489,6 +637,7 @@ class AutoAnalysisEngine:
             key_metrics=stat_result["key_metrics"],
         )
         cards = [InsightCard(**card) for card in fallback["insight_cards"]]
+        verdicts = [SegmentVerdict(**v) for v in fallback.get("performance_verdicts", [])]
         return AutoAnalysisResponse(
             dataset_id=dataset_id,
             executive_summary=fallback["executive_summary"],
@@ -503,6 +652,14 @@ class AutoAnalysisEngine:
             grain=understanding["grain"],
             data_quality=stat_result["quality"],
             anomaly_note=fallback.get("anomaly_note"),
+            performance_verdicts=verdicts,
+            positive_findings=fallback.get("positive_findings", []),
+            negative_findings=fallback.get("negative_findings", []),
+            root_causes=fallback.get("root_causes", []),
+            prescriptions=fallback.get("prescriptions", []),
+            analyst_verdict=fallback.get("analyst_verdict", "HEALTHY"),
+            trend_quality=fallback.get("trend_quality"),
+            consecutive_decline_months=int(fallback.get("consecutive_decline_months", 0)),
             generated_at=datetime.now(timezone.utc).isoformat(),
             gemini_used=False,
             groq_used=False,
@@ -521,7 +678,7 @@ class AutoAnalysisEngine:
                 AutoAnalysisReportModel.owner_id == owner_id,
             ).first()
             if existing:
-                existing.report_json = report.model_dump()
+                existing.report_json = _sanitize_for_json(report.model_dump())
                 existing.gemini_used = "false"
                 existing.groq_used = "false"
                 existing.updated_at = datetime.now(timezone.utc)
@@ -529,7 +686,7 @@ class AutoAnalysisEngine:
                 db.add(AutoAnalysisReportModel(
                     dataset_id=dataset_id,
                     owner_id=owner_id,
-                    report_json=report.model_dump(),
+                    report_json=_sanitize_for_json(report.model_dump()),
                     gemini_used="false",
                     groq_used="false",
                 ))

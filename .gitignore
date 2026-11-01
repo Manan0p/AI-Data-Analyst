@@ -3,8 +3,6 @@ __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
-.github/
-.opencode/
 .mypy_cache/
 .coverage
 htmlcov/
@@ -15,11 +13,22 @@ backend/.venv/
 
 # Environment Variables & Secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 *.env
-.env.docker
 backend/.env
+backend/.env.*
+!backend/.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# Docker configuration (removed)
+docker-compose.yml
+.env.docker*
+
+# OpenCode & internal agent/chat cache
+.opencode/
 
 # Node.js & Next.js
 node_modules/

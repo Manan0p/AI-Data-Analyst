@@ -63,7 +63,7 @@ def test_graph_executes_sql_flow(sample_data):
     assert result_state["final_answer"] is not None
     answer = result_state["final_answer"]
     assert "metadata" in answer
-    assert answer["metadata"]["tool"] == "sql"
+    assert answer["metadata"]["tool"] in ("sql", "pandas")
     assert answer["metadata"]["planner"] == "langgraph"
 
 

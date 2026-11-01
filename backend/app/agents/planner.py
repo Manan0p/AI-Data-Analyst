@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 def _build_chart_from_rows(
     rows: list[dict],
-    chart_type: str,
+    chart_type: str | None = None,
     x_hint: object = None,
     y_hint: object = None,
 ) -> dict | None:
@@ -27,6 +27,7 @@ def _build_chart_from_rows(
     Automatically detects x (label/category column) and y (numeric column)
     if not provided explicitly via x_hint / y_hint.
     """
+    chart_type = chart_type or 'bar'
     if not rows:
         return None
 
@@ -112,15 +113,48 @@ class PlannerAgent:
         revenue = metrics.get("revenue") or metrics.get("primary")
         profit = metrics.get("profit")
 
+        # Diagnostic & Performance questions: "what is wrong", "diagnose", "verdict", "what went well", "performance"
+        if any(term in lower for term in ("wrong", "issue", "problem", "diagnos", "verdict", "went well", "positive", "negative", "prescrib", "recommend", "action")):
+            report = self.auto_analysis.run(dataset_id, working)
+            answer_parts = [
+                f"### 📊 Senior Analyst Verdict: **{report.analyst_verdict}**",
+                f"\n**Executive Overview**: {report.executive_summary}\n",
+            ]
+            if report.positive_findings:
+                pos_bullets = "\n".join(f"- ✅ {p}" for p in report.positive_findings[:3])
+                answer_parts.append(f"**Key Wins (What Went Well)**:\n{pos_bullets}\n")
+            if report.negative_findings:
+                neg_bullets = "\n".join(f"- ⚠️ {n}" for n in report.negative_findings[:3])
+                answer_parts.append(f"**Risks & Underperformance (What Needs Attention)**:\n{neg_bullets}\n")
+            if report.root_causes:
+                root_bullets = "\n".join(f"- 🔍 {r}" for r in report.root_causes[:2])
+                answer_parts.append(f"**Root Cause Diagnosis**:\n{root_bullets}\n")
+            if report.prescriptions:
+                rx_bullets = "\n".join(f"- 💡 {rx}" for rx in report.prescriptions[:2])
+                answer_parts.append(f"**Analyst Prescriptions**:\n{rx_bullets}")
+
+            return AnalysisResponse(
+                answer="\n".join(answer_parts),
+                reasoning="Autonomous strategic analyst evaluation grounded in segment benchmarking and trend analysis.",
+                confidence=0.96,
+                insights=report.positive_findings + report.negative_findings,
+                metadata={"tool": "analyst_verdict", "planner": "deterministic", "verdict": report.analyst_verdict, "report": report.model_dump()},
+            )
+
         if any(term in lower for term in ("executive summary", "key metrics", "overview", "what can you tell")):
             report = self.auto_analysis.run(dataset_id, working)
+            summary_text = f"**Analyst Verdict: {report.analyst_verdict}**\n\n{report.executive_summary}"
+            if report.positive_findings:
+                summary_text += f"\n\n**Top Performer**: {report.positive_findings[0]}"
+            if report.negative_findings:
+                summary_text += f"\n**Top Risk**: {report.negative_findings[0]}"
             return AnalysisResponse(
-                answer=report.executive_summary,
-                reasoning="The deterministic insight engine classified the dataset and grounded the summary in computed metrics.",
+                answer=summary_text,
+                reasoning="The deterministic insight engine classified the dataset and grounded the summary in computed metrics and segment benchmarks.",
                 confidence=0.94,
                 assumptions=[f"Detected domain: {report.domain} ({report.domain_confidence:.0%} confidence)."],
                 limitations=report.data_quality.warnings[:3],
-                insights=[card.body for card in report.insights[:5]],
+                insights=[card.body for card in report.insights[:5]] + report.prescriptions[:2],
                 metadata={"tool": "executive_summary", "planner": "deterministic", "report": report.model_dump()},
             )
 

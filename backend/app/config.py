@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     upstash_redis_rest_url: str | None = None
     upstash_redis_rest_token: str | None = None
     redis_chat_ttl_seconds: int = 86400        # 24 h per session
+    redis_analytics_cache_ttl_seconds: int = 3600  # 1 h query & profile cache
+    enable_analytical_cache: bool = True
     chat_context_window: int = 20              # recent turns kept in Redis
 
     # ── Upstash Vector (L2 RAG semantic retrieval) ────────────────────────────

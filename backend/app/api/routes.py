@@ -127,9 +127,17 @@ def chat(
     # L1 recent turns + L2 RAG semantic hits
     recent_history = memory.get(body.session_id, owner_id=current_user, dataset_id=body.dataset_id)
     rag_context = memory.get_relevant(body.session_id, body.message, owner_id=current_user)
-    response = planner.respond_with_context(
-        d.id, all_data, body.message, recent_history, rag_context=rag_context
-    )
+    # L1 Redis Analytical Cache check
+    cached_response = memory.get_query_cache(d.id, body.message, owner_id=current_user)
+    if cached_response and isinstance(cached_response, dict):
+        response = AnalysisResponse(**cached_response)
+        response.metadata["cache_hit"] = True
+    else:
+        response = planner.respond_with_context(
+            d.id, all_data, body.message, recent_history, rag_context=rag_context
+        )
+        if response and response.answer:
+            memory.set_query_cache(d.id, body.message, response.model_dump(), owner_id=current_user)
     # Save assistant response along with full analysis data (charts, sql, tables)
     memory.add(
         body.session_id,

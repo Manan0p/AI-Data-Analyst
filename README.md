@@ -182,7 +182,6 @@ ALLOWED_CALL_NAMES = {
 ```
 AI-Data-Analyst/
 ├── README.md                                 # Complete Technical Architecture & Guide
-├── docker-compose.yml                        # Docker Compose full-stack configuration
 ├── datasets/                                 # Sample CSV Datasets
 │   ├── Sample Superstore.csv
 │   ├── retail_sales_dataset.csv

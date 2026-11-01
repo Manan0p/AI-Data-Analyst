@@ -11,6 +11,7 @@ without any Redis credentials.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import uuid
@@ -28,6 +29,14 @@ logger = logging.getLogger(__name__)
 
 def _redis_key(session_id: str, owner_id: str | None = None) -> str:
     return f"chat:turns:{owner_id or 'anonymous'}:{session_id}"
+
+def _query_cache_key(dataset_id: str, query: str, owner_id: str | None = None) -> str:
+    cleaned = (query or "").strip().lower()
+    h = hashlib.sha256(f"{dataset_id}:{cleaned}".encode("utf-8")).hexdigest()[:16]
+    return f"cache:analytics:{owner_id or 'anonymous'}:{dataset_id}:{h}"
+
+def _profile_cache_key(dataset_id: str, owner_id: str | None = None) -> str:
+    return f"cache:profile:{owner_id or 'anonymous'}:{dataset_id}"
 
 def _vector_namespace(session_id: str, owner_id: str | None = None) -> str:
     """Upstash Vector uses a flat namespace; prefix with session id."""
@@ -64,6 +73,70 @@ class ConversationMemory:
             return False
 
     # ── public API ────────────────────────────────────────────────────────────
+
+
+    # ── Analytical & Profile Caching Layer (Redis L1) ───────────────────────
+
+    def get_query_cache(self, dataset_id: str, query: str, owner_id: str | None = None) -> dict | None:
+        """Retrieve precomputed analytical query result from Redis cache."""
+        cfg = self._settings()
+        if not getattr(cfg, "enable_analytical_cache", True):
+            return None
+        redis = self._redis()
+        if not redis:
+            return None
+        try:
+            key = _query_cache_key(dataset_id, query, owner_id)
+            raw = redis.get(key)
+            if raw:
+                data = json.loads(raw)
+                logger.info("Analytical cache HIT for dataset=%s query_len=%d", dataset_id, len(query))
+                return data
+        except Exception as exc:
+            logger.debug("Redis analytical cache get failed: %s", exc)
+        return None
+
+    def set_query_cache(self, dataset_id: str, query: str, result: dict, owner_id: str | None = None, ttl: int | None = None) -> None:
+        """Cache executed analytical query result in Redis with TTL."""
+        cfg = self._settings()
+        if not getattr(cfg, "enable_analytical_cache", True):
+            return
+        redis = self._redis()
+        if not redis or not result:
+            return
+        try:
+            key = _query_cache_key(dataset_id, query, owner_id)
+            expire_sec = ttl or getattr(cfg, "redis_analytics_cache_ttl_seconds", 3600)
+            redis.set(key, json.dumps(result), ex=expire_sec)
+        except Exception as exc:
+            logger.debug("Redis analytical cache set failed: %s", exc)
+
+    def get_profile_cache(self, dataset_id: str, owner_id: str | None = None) -> dict | None:
+        """Retrieve cached dataset profile summary from Redis."""
+        redis = self._redis()
+        if not redis:
+            return None
+        try:
+            key = _profile_cache_key(dataset_id, owner_id)
+            raw = redis.get(key)
+            if raw:
+                return json.loads(raw)
+        except Exception as exc:
+            logger.debug("Redis profile cache get failed: %s", exc)
+        return None
+
+    def set_profile_cache(self, dataset_id: str, profile: dict, owner_id: str | None = None, ttl: int | None = None) -> None:
+        """Cache dataset profile summary in Redis."""
+        redis = self._redis()
+        if not redis or not profile:
+            return
+        try:
+            key = _profile_cache_key(dataset_id, owner_id)
+            cfg = self._settings()
+            expire_sec = ttl or getattr(cfg, "redis_analytics_cache_ttl_seconds", 3600)
+            redis.set(key, json.dumps(profile), ex=expire_sec)
+        except Exception as exc:
+            logger.debug("Redis profile cache set failed: %s", exc)
 
     def add(
         self,
