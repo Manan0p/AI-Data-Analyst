@@ -68,7 +68,11 @@ if settings.jwt_secret == "insightforge-insecure-dev-secret-replace-in-productio
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[] if allow_all_origins else cors_origins_list,
-    allow_origin_regex=r"^https?://.*" if allow_all_origins else None,
+    allow_origin_regex=(
+        r"^https?://.*"
+        if allow_all_origins
+        else r"^https://[a-zA-Z0-9-]+\.vercel\.app$|^http://(localhost|127\.0\.0\.1)(:\d+)?$"
+    ),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
