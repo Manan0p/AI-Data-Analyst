@@ -29,6 +29,12 @@ try:
     if "analysis_data" not in chat_columns:
         with engine.begin() as connection:
             connection.execute(text("ALTER TABLE chat_messages ADD COLUMN analysis_data JSON"))
+    dataset_columns = {column["name"] for column in inspector.get_columns("datasets")}
+    with engine.begin() as connection:
+        if "csv_content" not in dataset_columns:
+            connection.execute(text("ALTER TABLE datasets ADD COLUMN csv_content TEXT"))
+        if "preview_json" not in dataset_columns:
+            connection.execute(text("ALTER TABLE datasets ADD COLUMN preview_json JSON"))
 except Exception as exc:
     logger.warning("Database schema initialization warning: %s", exc)
 
@@ -54,11 +60,15 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Universal CORS configuration for Vercel preview URLs, production domains, and local dev
 cors_origins_list = [o.strip() for o in settings.cors_origins.split(',') if o.strip()]
+allow_all_origins = not cors_origins_list or '*' in cors_origins_list
+
+if settings.jwt_secret == "insightforge-insecure-dev-secret-replace-in-production":
+    logger.warning("Using default insecure JWT_SECRET; set JWT_SECRET in production environment variables.")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins_list if '*' not in cors_origins_list and cors_origins_list else [],
-    allow_origin_regex=r"^https?://.*",
+    allow_origins=[] if allow_all_origins else cors_origins_list,
+    allow_origin_regex=r"^https?://.*" if allow_all_origins else None,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -64,11 +64,18 @@ class ConversationMemory:
         from app.config import settings
         return settings
 
-    @staticmethod
-    def _supports_analysis_data() -> bool:
+    _analysis_data_supported: bool | None = None
+
+    @classmethod
+    def _supports_analysis_data(cls) -> bool:
+        if cls._analysis_data_supported is not None:
+            return cls._analysis_data_supported
         try:
             from app.database.connection import engine
-            return "analysis_data" in {column["name"] for column in inspect(engine).get_columns("chat_messages")}
+            cls._analysis_data_supported = "analysis_data" in {
+                column["name"] for column in inspect(engine).get_columns("chat_messages")
+            }
+            return cls._analysis_data_supported
         except Exception:
             return False
 

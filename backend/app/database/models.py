@@ -22,6 +22,8 @@ class DatasetModel(Base):
     storage_key = Column(String, nullable=False)
     row_count = Column(Integer, default=0)
     column_schema = Column(JSON, default=dict)
+    csv_content = Column(Text, nullable=True)
+    preview_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 

@@ -93,10 +93,10 @@ export function Navbar() {
             <span className="font-semibold">Gemini + Groq</span>
           </div>
 
-          {/* Connection Pulse */}
+          {/* Studio Status */}
           <div className="hidden md:flex items-center gap-space-2xs px-space-xs py-space-3xs font-code-sm text-code-sm text-on-surface-variant">
             <span className="w-2 h-2 rounded-full bg-tertiary-fixed-dim ring-4 ring-tertiary-fixed/30"></span>
-            <span>Connected (14ms)</span>
+            <span>Studio Ready</span>
           </div>
 
           {/* User Profile / Auth Action */}

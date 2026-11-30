@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/services/api';
 import { UploadPanel } from '@/components/UploadPanel';
@@ -9,50 +10,64 @@ import { useAuth } from '@/store/useAuth';
 export default function DatasetsPage() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  const [actionError, setActionError] = useState('');
   const { data: datasets, isLoading } = useQuery({ queryKey: ['datasets', user?.id], queryFn: api.datasets, enabled: !!user });
 
   async function handleDelete(id: string) {
+    setActionError('');
     try {
       await api.deleteDataset(id);
       queryClient.invalidateQueries({ queryKey: ['datasets'] });
-    } catch {}
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Failed to delete dataset');
+    }
   }
 
   async function handleClearAll() {
+    setActionError('');
     try {
       await api.deleteAllDatasets();
       queryClient.invalidateQueries({ queryKey: ['datasets'] });
-    } catch {}
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Failed to clear datasets');
+    }
   }
 
   return (
-    <div className="page-enter p-8">
+    <div className="page-enter max-w-[1400px] mx-auto px-gutter-canvas py-space-lg">
       {/* Header */}
       <div className="mb-8">
-        <p className="label mb-2" style={{ color: 'var(--accent-cyan)' }}>Manage</p>
-        <h1 className="text-4xl font-bold text-white">Datasets</h1>
-        <p className="muted mt-2">Upload and manage your CSV datasets for analysis.</p>
+        <p className="font-label-sm uppercase tracking-wider text-primary font-semibold mb-1">Manage</p>
+        <h1 className="text-3xl font-bold text-on-surface">Datasets</h1>
+        <p className="text-on-surface-variant mt-1">Upload and manage your CSV datasets for analysis.</p>
       </div>
+
+      {actionError && (
+        <div className="mb-6 rounded-xl bg-error-container/40 border border-error/30 p-space-md text-error text-body-sm font-medium flex items-center justify-between">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError('')} className="text-xs underline ml-4">Dismiss</button>
+        </div>
+      )}
 
       {/* Upload */}
       <div className="mb-10">
-        <h2 className="mb-4 text-sm font-semibold text-white">Upload New Dataset</h2>
+        <h2 className="mb-4 text-sm font-semibold text-on-surface">Upload New Dataset</h2>
         <UploadPanel />
       </div>
 
       {/* List */}
       <div>
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white">
+          <h2 className="text-sm font-semibold text-on-surface flex items-center gap-2">
             Uploaded Datasets
             {datasets && (
-              <span className="ml-2 badge badge-cyan">{datasets.length}</span>
+              <span className="px-2 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed text-xs font-semibold">{datasets.length}</span>
             )}
           </h2>
           {datasets && datasets.length > 0 && (
             <button
               onClick={handleClearAll}
-              className="text-xs text-rose-400 hover:text-rose-300 px-3 py-1.5 rounded-lg border border-rose-900/40 hover:border-rose-700/60 transition-all"
+              className="text-xs text-error hover:bg-error-container/30 px-3 py-1.5 rounded-lg border border-error/30 transition-all font-medium"
             >
               Clear All
             </button>
@@ -60,8 +75,10 @@ export default function DatasetsPage() {
         </div>
 
         {isLoading && (
-          <div className="flex items-center gap-3 text-sm" style={{ color: 'var(--text-muted)' }}>
-            <div className="spinner" /> Loading datasets…
+          <div className="space-y-3 animate-pulse">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-14 rounded-xl bg-surface-container-low border border-outline-variant/20" />
+            ))}
           </div>
         )}
 

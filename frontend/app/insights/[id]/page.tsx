@@ -22,6 +22,7 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
   const { data: report, isLoading, error } = useQuery<AutoAnalysis>({
     queryKey: ['insights', user?.id, id],
     queryFn: () => api.insights(id),
+    enabled: !!user,
     refetchInterval: (query) => {
       const data = query.state.data;
       return data?.status === 'processing' ? 2000 : false;

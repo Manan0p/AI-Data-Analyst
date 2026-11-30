@@ -11,6 +11,7 @@ import { api } from '@/services/api';
 import { Analysis } from '@/types';
 import { useAuth } from '@/store/useAuth';
 import { useChatStore } from '@/store/useChatStore';
+import { AnalyseSkeleton } from '@/components/Skeletons';
 
 const Chart = dynamic(() => import('@/components/Chart'), { ssr: false });
 
@@ -175,12 +176,7 @@ function AnalysePageContent({ id }: { id: string }) {
   }
 
   if (datasetsLoading) {
-    return (
-      <div className="flex h-[calc(100vh-64px)] items-center justify-center bg-surface text-on-surface-variant">
-        <span className="material-symbols-outlined text-[32px] text-primary animate-spin">sync</span>
-        <span className="ml-2 font-label-md">Loading Agent Workspace...</span>
-      </div>
-    );
+    return <AnalyseSkeleton />;
   }
 
   const selectedRows = getRowsFromAnalysis(selectedAnalysis);

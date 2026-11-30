@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+import io
+import json
 import logging
 import os
 import re
@@ -60,17 +64,24 @@ class DatasetRegistry:
             if cached and cached.owner_id != effective_owner:
                 raise ValueError(f"Dataset ID collision for '{dataset.id}'")
 
-            # 1. Persist CSV payload to storage volume (if writable)
+            # 1. Persist CSV payload to storage volume (if writable) and prepare DB payload
             storage_key = f"in-memory://{dataset.id}"
+            csv_text = dataset.frame.to_csv(index=False)
+            preview_rows = json.loads(
+                json.dumps(
+                    dataset.frame.head(10).where(dataset.frame.notna(), None).to_dict(orient="records"),
+                    default=str,
+                )
+            )
             try:
                 self.upload_dir.mkdir(parents=True, exist_ok=True)
                 csv_path = (self.upload_dir / f"{dataset.id}.csv").resolve()
-                dataset.frame.to_csv(csv_path, index=False)
+                csv_path.write_text(csv_text, encoding="utf-8")
                 storage_key = str(csv_path)
             except Exception as exc:
-                logger.warning("Could not persist CSV file to disk (%s): %s. Keeping in memory.", self.upload_dir, exc)
+                logger.warning("Could not persist CSV file to disk (%s): %s. Keeping in DB/memory.", self.upload_dir, exc)
 
-            # 2. Persist metadata to database
+            # 2. Persist metadata + CSV payload to database
             db = SessionLocal()
             try:
                 schema_dict = {str(col): str(dataset.frame[col].dtype) for col in dataset.frame.columns}
@@ -83,6 +94,8 @@ class DatasetRegistry:
                     existing.storage_key = storage_key
                     existing.row_count = len(dataset.frame)
                     existing.column_schema = schema_dict
+                    existing.csv_content = csv_text
+                    existing.preview_json = preview_rows
                 else:
                     rec = DatasetModel(
                         id=dataset.id,
@@ -91,6 +104,8 @@ class DatasetRegistry:
                         storage_key=storage_key,
                         row_count=len(dataset.frame),
                         column_schema=schema_dict,
+                        csv_content=csv_text,
+                        preview_json=preview_rows,
                     )
                     db.add(rec)
                 db.commit()
@@ -124,12 +139,15 @@ class DatasetRegistry:
                     raise KeyError(f"Dataset '{dataset_id}' was not found")
 
                 storage_path = self._storage_path(rec.storage_key)
-                if storage_path is None:
+                if storage_path is not None and storage_path.exists():
+                    frame = pd.read_csv(storage_path)
+                elif getattr(rec, "csv_content", None):
+                    frame = pd.read_csv(io.StringIO(rec.csv_content))
+                elif storage_path is None:
                     raise KeyError(f"Dataset file for '{dataset_id}' is not persisted")
-                if not storage_path.exists():
+                else:
                     raise KeyError(f"Dataset file for '{dataset_id}' not found on storage")
 
-                frame = pd.read_csv(storage_path)
                 item = Dataset(id=rec.id, name=rec.filename, frame=frame, owner_id=rec.owner_id)
                 self._cache[rec.id] = item
                 return item
@@ -189,12 +207,63 @@ class DatasetRegistry:
                             ds = Dataset(id=rec.id, name=rec.filename, frame=frame, owner_id=rec.owner_id)
                             self._cache[rec.id] = ds
                             datasets.append(ds)
+                        elif getattr(rec, "csv_content", None):
+                            frame = pd.read_csv(io.StringIO(rec.csv_content))
+                            ds = Dataset(id=rec.id, name=rec.filename, frame=frame, owner_id=rec.owner_id)
+                            self._cache[rec.id] = ds
+                            datasets.append(ds)
                 return datasets
             except Exception as exc:
                 logger.warning("Failed to list datasets from DB; falling back to cache: %s", exc)
                 if owner_id is not None:
                     return [d for d in self._cache.values() if d.owner_id == owner_id]
                 return list(self._cache.values())
+            finally:
+                db.close()
+
+    def list_summaries(self, owner_id: str | None = None) -> list[dict]:
+        """Return lightweight dataset summaries from DB metadata without loading full CSVs."""
+        with self._lock:
+            db = SessionLocal()
+            try:
+                query = db.query(DatasetModel)
+                if owner_id is not None:
+                    query = query.filter(DatasetModel.owner_id == owner_id)
+                records = query.all()
+                summaries: list[dict] = []
+                for rec in records:
+                    if rec.id in self._cache:
+                        d = self._cache[rec.id]
+                        summaries.append({
+                            "id": d.id,
+                            "name": d.name,
+                            "rows": len(d.frame),
+                            "columns": len(d.frame.columns),
+                            "preview": d.frame.head(10).where(d.frame.notna(), None).to_dict(orient="records"),
+                        })
+                    else:
+                        col_count = len(rec.column_schema) if isinstance(rec.column_schema, dict) else 0
+                        preview = rec.preview_json if isinstance(rec.preview_json, list) else []
+                        summaries.append({
+                            "id": rec.id,
+                            "name": rec.filename,
+                            "rows": int(rec.row_count or 0),
+                            "columns": col_count,
+                            "preview": preview,
+                        })
+                return summaries
+            except Exception as exc:
+                logger.warning("Failed to list dataset summaries from DB; falling back to full list: %s", exc)
+                return [
+                    {
+                        "id": d.id,
+                        "name": d.name,
+                        "rows": len(d.frame),
+                        "columns": len(d.frame.columns),
+                        "preview": d.frame.head(10).where(d.frame.notna(), None).to_dict(orient="records"),
+                    }
+                    for d in self.list(owner_id=owner_id)
+                ]
             finally:
                 db.close()
 

@@ -2,20 +2,26 @@
 
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { use, useState } from 'react';
+import { use, useEffect, useState } from 'react';
 import { api } from '@/services/api';
 import { useAuth } from '@/store/useAuth';
 
 export default function ExplorePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(t);
+  }, [search]);
 
   const { user } = useAuth();
   const { data: datasets } = useQuery({ queryKey: ['datasets', user?.id], queryFn: api.datasets, enabled: !!user });
   const { data: profile } = useQuery({ queryKey: ['profile', user?.id, id], queryFn: () => api.profile(id), enabled: !!user });
   const { data: rowData, isFetching } = useQuery({
-    queryKey: ['rows', user?.id, id, search],
-    queryFn: () => api.rows(id, search),
+    queryKey: ['rows', user?.id, id, debouncedSearch],
+    queryFn: () => api.rows(id, debouncedSearch),
     enabled: !!user,
   });
 
@@ -123,9 +129,10 @@ export default function ExplorePage({ params }: { params: Promise<{ id: string }
       {/* 4. High-Performance Data Table */}
       <div className="flex-1 overflow-auto bg-surface-container-lowest">
         {isFetching && !rowData && (
-          <div className="flex items-center justify-center h-48 gap-space-sm text-on-surface-variant font-label-md">
-            <span className="material-symbols-outlined text-[24px] text-primary animate-spin">sync</span>
-            <span>Streaming dataset rows...</span>
+          <div className="p-gutter-canvas space-y-2.5 animate-pulse">
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+              <div key={i} className="h-10 rounded-lg bg-surface-container-low" />
+            ))}
           </div>
         )}
         {rowData && (

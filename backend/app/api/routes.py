@@ -83,7 +83,7 @@ def get_job(job_id: str, current_user: str = Depends(require_current_user)):
 
 @router.get('/datasets', response_model=list[DatasetSummary])
 def datasets(current_user: str = Depends(require_current_user)):
-    return [summary(d) for d in registry.list(owner_id=current_user)]
+    return [DatasetSummary(**s) for s in registry.list_summaries(owner_id=current_user)]
 
 @router.delete('/datasets/{dataset_id}')
 def delete_dataset(dataset_id: str, current_user: str = Depends(require_current_user)):
@@ -127,8 +127,9 @@ def chat(
     # L1 recent turns + L2 RAG semantic hits
     recent_history = memory.get(body.session_id, owner_id=current_user, dataset_id=body.dataset_id)
     rag_context = memory.get_relevant(body.session_id, body.message, owner_id=current_user)
-    # L1 Redis Analytical Cache check
-    cached_response = memory.get_query_cache(d.id, body.message, owner_id=current_user)
+    # L1 Redis Analytical Cache check (skip for conversational follow-ups)
+    is_first_turn = len(recent_history) <= 1
+    cached_response = memory.get_query_cache(d.id, body.message, owner_id=current_user) if is_first_turn else None
     if cached_response and isinstance(cached_response, dict):
         response = AnalysisResponse(**cached_response)
         response.metadata["cache_hit"] = True
@@ -136,7 +137,7 @@ def chat(
         response = planner.respond_with_context(
             d.id, all_data, body.message, recent_history, rag_context=rag_context
         )
-        if response and response.answer:
+        if is_first_turn and response and response.answer:
             memory.set_query_cache(d.id, body.message, response.model_dump(), owner_id=current_user)
     # Save assistant response along with full analysis data (charts, sql, tables)
     memory.add(
@@ -266,6 +267,13 @@ def get_insights(dataset_id: str, current_user: str = Depends(require_current_us
         return {"status": "processing", "dataset_id": dataset_id}
 
     frame = get_dataset(dataset_id, owner_id=current_user).frame.copy()
+    from app.config import _is_serverless
+    if _is_serverless():
+        report = AutoAnalysisEngine().run_and_persist(dataset_id, frame, owner_id=current_user)
+        out = report.model_dump()
+        out["status"] = "completed"
+        return out
+
     job_id = job_manager.submit_job(
         "auto_analysis",
         current_user,
@@ -283,6 +291,11 @@ def generate_insights(dataset_id: str, current_user: str = Depends(require_curre
     d = get_dataset(dataset_id, owner_id=current_user)
     frame = d.frame.copy()
     engine = AutoAnalysisEngine()
+
+    from app.config import _is_serverless
+    if _is_serverless():
+        engine.run_and_persist(dataset_id, frame, owner_id=current_user)
+        return JobResponse(job_id="sync", job_type="auto_analysis", status="completed")
 
     def _task():
         engine.run_and_persist(dataset_id, frame, owner_id=current_user)
