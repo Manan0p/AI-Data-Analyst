@@ -14,6 +14,8 @@ import { useChatStore } from '@/store/useChatStore';
 
 const Chart = dynamic(() => import('@/components/Chart'), { ssr: false });
 
+const EMPTY_MESSAGES: { role: 'user' | 'assistant'; content: string; analysis?: Analysis }[] = [];
+
 function getRowsFromAnalysis(analysis?: Analysis | null): Record<string, unknown>[] | null {
   if (!analysis) return null;
   if (Array.isArray(analysis.data) && analysis.data.length > 0) return analysis.data;
@@ -81,7 +83,7 @@ function AnalysePageContent({ id }: { id: string }) {
   const [activeRightTab, setActiveRightTab] = useState<'chart' | 'table' | 'code'>('chart');
   const [clearingHistory, setClearingHistory] = useState(false);
 
-  const messages = useChatStore((s) => s.messagesByDataset[id] ?? []);
+  const messages = useChatStore((s) => s.messagesByDataset[id] ?? EMPTY_MESSAGES);
   const loading = useChatStore((s) => !!s.loadingByDataset[id]);
   const error = useChatStore((s) => s.errorByDataset[id] ?? '');
   const selectedAnalysis = useChatStore((s) => s.selectedAnalysisByDataset[id] ?? null);

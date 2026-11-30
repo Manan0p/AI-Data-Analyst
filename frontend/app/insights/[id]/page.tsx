@@ -151,10 +151,10 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
                       <span className="material-symbols-outlined text-[14px]">psychology</span>
                     </span>
                     <h2 className="font-headline-sm text-headline-sm text-on-surface font-bold">
-                      Autonomous Narrative Synopsis
+                      Business Summary
                     </h2>
-                     <span className="px-space-xs py-space-3xs rounded-full bg-primary-fixed text-on-primary-fixed font-label-sm text-label-sm font-semibold">
-                       {report?.domain || 'Generic'} · {Math.round((report?.domain_confidence || 0) * 100)}% domain confidence
+                     <span className="px-space-xs py-space-3xs rounded-full bg-primary-fixed text-on-primary-fixed font-label-sm text-label-sm font-semibold capitalize">
+                       {report?.domain || 'Sales'} Overview
                     </span>
                   </div>
                   <p className="font-body-lg text-body-lg text-on-surface leading-relaxed max-w-4xl">
@@ -173,7 +173,7 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
 
                 <div className="shrink-0 flex lg:flex-col items-center lg:items-end justify-between border-t lg:border-t-0 pt-space-sm lg:pt-0 gap-space-xs">
                   <span className="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant font-semibold">
-                    Dataset Integrity Status
+                    Data Health
                   </span>
                   <div className="flex items-center gap-space-2xs">
                      <span className={`material-symbols-outlined text-[20px] ${quality && quality.health_score < 90 ? 'text-error' : 'text-tertiary'}`}>
@@ -184,7 +184,7 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
                      </span>
                   </div>
                   <span className="font-code-sm text-code-sm text-on-surface-variant">
-                    {quality?.total_rows?.toLocaleString() || dataset?.rows.toLocaleString()} Rows Evaluated
+                    {quality?.total_rows?.toLocaleString() || dataset?.rows.toLocaleString()} Records Checked
                   </span>
                 </div>
               </div>
@@ -222,10 +222,10 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
               <div className="relative overflow-hidden rounded-xl bg-surface-container-lowest p-space-md border border-outline-variant/30 shadow-xs flex flex-col justify-between hover:shadow-md transition-shadow">
                 <div className="flex items-center justify-between mb-space-xs">
                   <span className="font-code-sm text-code-sm text-on-surface-variant uppercase font-medium tracking-wide">
-                    Quality Health Score
+                    Data Completeness
                   </span>
                   <span className="px-space-xs py-space-3xs rounded-full bg-tertiary-fixed text-on-tertiary-fixed font-label-sm text-label-sm font-semibold">
-                    Quality
+                    Health
                   </span>
                 </div>
                 <div className="flex items-baseline justify-between my-space-xs">
@@ -233,7 +233,7 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
                     {healthScore}%
                   </span>
                   <span className="font-code-sm text-code-sm text-tertiary font-semibold bg-tertiary-fixed-dim/20 px-space-xs py-space-3xs rounded">
-                    {quality?.healthy_columns || 0} Healthy Cols
+                    {quality?.healthy_columns || 0} Complete Fields
                   </span>
                 </div>
                 <div className="h-8 w-full mt-space-xs flex items-end">
@@ -247,10 +247,10 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
               <div className="relative overflow-hidden rounded-xl bg-surface-container-lowest p-space-md border border-outline-variant/30 shadow-xs flex flex-col justify-between hover:shadow-md transition-shadow">
                 <div className="flex items-center justify-between mb-space-xs">
                   <span className="font-code-sm text-code-sm text-on-surface-variant uppercase font-medium tracking-wide">
-                    Duplicate Checks
+                    Duplicate Records
                   </span>
                   <span className="px-space-xs py-space-3xs rounded-full bg-secondary-fixed text-on-secondary-fixed font-label-sm text-label-sm font-semibold">
-                    Integrity
+                    Cleanliness
                   </span>
                 </div>
                 <div className="flex items-baseline justify-between my-space-xs">
@@ -258,7 +258,7 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
                     {quality?.duplicate_rows || 0}
                   </span>
                   <span className="font-code-sm text-code-sm text-secondary font-semibold bg-secondary-fixed/30 px-space-xs py-space-3xs rounded">
-                    Clean Index
+                    {(quality?.duplicate_rows || 0) === 0 ? 'None found' : 'Duplicates found'}
                   </span>
                 </div>
                 <div className="h-8 w-full mt-space-xs flex items-end">
@@ -272,16 +272,18 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
               <div className="relative overflow-hidden rounded-xl bg-surface-container-lowest p-space-md border border-outline-variant/30 shadow-xs flex flex-col justify-between hover:shadow-md transition-shadow">
                 <div className="flex items-center justify-between mb-space-xs">
                   <span className="font-code-sm text-code-sm text-on-surface-variant uppercase font-medium tracking-wide">
-                    Synthesis Latency
+                    Total Records
                   </span>
                   <span className="px-space-xs py-space-3xs rounded-full bg-primary-fixed text-on-primary-fixed font-label-sm text-label-sm font-semibold">
-                    Engine
+                    Volume
                   </span>
                 </div>
                 <div className="flex items-baseline justify-between my-space-xs">
-                  <span className="font-display-sm text-display-sm text-on-surface font-bold tracking-tight">~4.2s</span>
+                  <span className="font-display-sm text-display-sm text-on-surface font-bold tracking-tight">
+                    {(quality?.total_rows || dataset?.rows || 0).toLocaleString()}
+                  </span>
                   <span className="font-code-sm text-code-sm text-primary font-semibold bg-primary-fixed/40 px-space-xs py-space-3xs rounded">
-                    Dual Parallel
+                    {report?.insights?.length || 0} Takeaways
                   </span>
                 </div>
                 <div className="h-8 w-full mt-space-xs flex items-end">
@@ -302,7 +304,7 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
                     <div className="flex items-center gap-space-xs">
                       <span className="material-symbols-outlined text-[20px] text-primary">monitoring</span>
                       <h3 className="font-headline-sm text-headline-sm text-on-surface font-bold">
-                        Visual Intelligence Engine
+                        Sales & Performance Charts
                       </h3>
                     </div>
 
@@ -405,7 +407,7 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
                 {/* Data Quality Health Score */}
                 <div className="rounded-xl bg-surface-container-lowest border border-outline-variant/30 p-space-lg shadow-xs">
                   <div className="flex items-center justify-between mb-space-md">
-                    <span className="font-headline-sm text-headline-sm text-on-surface font-bold">Data Quality Audit</span>
+                    <span className="font-headline-sm text-headline-sm text-on-surface font-bold">Data Completeness</span>
                     <span className="px-space-xs py-space-3xs rounded-full bg-tertiary-fixed text-on-tertiary-fixed font-code-sm text-code-sm font-semibold">
                       Verified
                     </span>
@@ -446,7 +448,7 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
                   <div className="rounded-xl bg-surface-container-lowest border border-outline-variant/30 p-space-lg shadow-xs">
                     <div className="flex items-center gap-space-xs text-error mb-space-xs font-bold font-headline-sm">
                       <span className="material-symbols-outlined text-[20px]">warning</span>
-                      <span>Anomaly Notice</span>
+                      <span>Missing Data Notice</span>
                     </div>
                     <p className="font-body-md text-body-md text-on-surface-variant">{report.anomaly_note}</p>
                     <Link
@@ -463,7 +465,7 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
                 <div className="rounded-xl bg-surface-container-lowest border border-outline-variant/30 p-space-lg shadow-xs">
                   <div className="flex items-center gap-space-xs mb-space-sm font-bold font-headline-sm text-on-surface">
                     <span className="material-symbols-outlined text-[20px] text-primary">auto_awesome</span>
-                    <span>Recommended Agent Queries</span>
+                    <span>Ask the AI Analyst</span>
                   </div>
                   <div className="flex flex-col gap-space-xs">
                     {(report?.recommendations && report.recommendations.length > 0

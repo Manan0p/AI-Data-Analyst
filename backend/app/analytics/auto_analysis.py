@@ -227,12 +227,13 @@ class StatisticalPass:
         duplicate_rows = int(working.duplicated().sum())
         warnings: list[str] = []
         if duplicate_rows:
-            warnings.append(f"{duplicate_rows:,} duplicate rows detected.")
+            warnings.append(f"{duplicate_rows:,} duplicate rows found.")
         for item in null_columns:
             if item["null_pct"] >= 5:
-                warnings.append(f"{item['name']} is {item['null_pct']:.1f}% null.")
+                col_label = item["name"].replace("_", " ").title()
+                warnings.append(f"{col_label} is missing in {item['null_pct']:.0f}% of records.")
         if not date_col and understanding["domain"] in {"sales", "marketing", "finance", "operations"}:
-            warnings.append("No reliable date column was detected, so period trends are unavailable.")
+            warnings.append("No date column was found, so month-by-month trends aren't available.")
 
         total_cols = len(working.columns)
         null_penalty = sum(item["null_pct"] for item in null_columns) / max(total_cols, 1)
@@ -305,29 +306,34 @@ class DeterministicFallback:
         cards: list[dict[str, Any]] = []
         recommendations: list[str] = []
         actions: list[dict[str, Any]] = []
+        grain_label = "orders" if understanding["grain"] in {"entity record", "order", "transaction"} else f"{understanding['grain']} records"
         summary_parts = [
-            f"This is a {domain} dataset with {quality.total_rows:,} {understanding['grain']} records and {quality.total_columns} columns.",
+            f"Your {domain} data covers {quality.total_rows:,} {grain_label}.",
         ]
 
         if domain == "sales" and revenue_col:
             total_revenue = _metric(frame, revenue_col)
-            summary_parts.append(f"Total {revenue_col} is {_fmt_money(total_revenue)}.")
+            summary_parts.append(f"Total sales reached {_fmt_money(total_revenue)}.")
             if profit_col:
                 total_profit = _metric(frame, profit_col)
                 margin = total_profit / total_revenue if total_profit is not None and total_revenue else None
-                summary_parts.append(f"Total {profit_col} is {_fmt_money(total_profit)} ({_fmt_pct(margin)} margin).")
+                summary_parts.append(f"Total profit was {_fmt_money(total_profit)} ({_fmt_pct(margin)} margin).")
 
             grouped = _aggregate(frame, primary_dimension, revenue_col)
             if not grouped.empty:
                 leader = grouped.iloc[0]
                 label = str(grouped.index[0])
+                dim_label = str(primary_dimension).replace("_", " ").lower()
                 cards.append({
-                    "title": f"Top {primary_dimension} by {revenue_col}",
-                    "body": f"{label} leads {revenue_col} with {_fmt_money(leader['sum'])} across {int(leader['count']):,} records.",
+                    "title": f"Top {dim_label}: {label}",
+                    "body": f"'{label}' brought in {_fmt_money(leader['sum'])} across {int(leader['count']):,} orders.",
                     "metric": _fmt_money(leader["sum"]), "type": "stat", "importance": 0.95,
                     "severity": "positive", "evidence": {"dimension": primary_dimension, "label": label, "value": leader["sum"]},
                 })
-                recommendations.append(f"Protect and expand the {label} segment while checking whether its profit margin is also above average.")
+                if profit_col:
+                    recommendations.append(f"Keep growing '{label}' orders and check whether its profit margin is above average.")
+                else:
+                    recommendations.append(f"See which products and regions make up your '{label}' orders.")
 
             category_dimension = next((col for col in dimensions if col.lower().strip() == "category"), None)
             if category_dimension and category_dimension != primary_dimension:
@@ -347,8 +353,8 @@ class DeterministicFallback:
                 if not product_sales.empty:
                     top_product = str(product_sales.index[0])
                     cards.append({
-                        "title": "Top product by sales",
-                        "body": f"{top_product} is the leading product by {revenue_col} at {_fmt_money(product_sales.iloc[0]['sum'])}.",
+                        "title": "Best-selling product",
+                        "body": f"{top_product} is your top-earning product line with {_fmt_money(product_sales.iloc[0]['sum'])} in sales.",
                         "metric": _fmt_money(product_sales.iloc[0]["sum"]), "type": "distribution", "importance": 0.91,
                         "severity": "positive", "evidence": {"product": top_product, "sales": product_sales.iloc[0]["sum"]},
                     })
@@ -392,12 +398,12 @@ class DeterministicFallback:
                 peak_value = periods.loc[peak_period, "sum"]
                 worst_value = periods.loc[worst_period, "sum"]
                 cards.append({
-                    "title": "Peak and weakest sales periods",
-                    "body": f"Peak {revenue_col} was {_fmt_money(peak_value)} in {peak_period}; the weakest period was {worst_period} at {_fmt_money(worst_value)}.",
+                    "title": "Best & slowest months",
+                    "body": f"Your best month was {peak_period} ({_fmt_money(peak_value)} in sales), while {worst_period} was the slowest ({_fmt_money(worst_value)}).",
                     "metric": str(peak_period), "type": "trend", "importance": 0.9,
                     "severity": "positive", "evidence": {"peak_period": peak_period, "peak_value": peak_value, "worst_period": worst_period, "worst_value": worst_value},
                 })
-                recommendations.append(f"Compare product mix and discounting between {peak_period} and {worst_period} before planning promotions.")
+                recommendations.append(f"Compare what sold best in {peak_period} vs {worst_period} before planning your next promotion.")
 
             discount_col = metric_columns.get("discount")
             if discount_col and profit_col:
@@ -463,9 +469,9 @@ class DeterministicFallback:
 
         if quality.warnings:
             cards.append({
-                "title": "Data quality limitations",
+                "title": "Missing data to keep in mind",
                 "body": " ".join(quality.warnings[:3]),
-                "metric": f"{len(quality.warnings)} warning(s)",
+                "metric": f"{len(quality.warnings)} note(s)",
                 "type": "anomaly", "importance": 0.86, "severity": "warning",
                 "evidence": {"warnings": quality.warnings},
             })
@@ -540,14 +546,14 @@ class DeterministicFallback:
         at_risk_segments = [v for v in verdicts if v["verdict"] == "AT_RISK"]
 
         for v in passing_segments[:4]:
-            margin_txt = f" with healthy {_fmt_pct(v['profit_margin'])} margin" if v['profit_margin'] is not None and v['profit_margin'] > 0 else ""
-            positive_findings.append(f"{v['dimension'].title()} '{v['segment_name']}' is outperforming peer average by +{v['revenue_vs_avg_pct']:.1f}% ({_fmt_money(v['revenue'])}{margin_txt}).")
+            margin_txt = f" with a {_fmt_pct(v['profit_margin'])} profit margin" if v['profit_margin'] is not None and v['profit_margin'] > 0 else ""
+            positive_findings.append(f"'{v['segment_name']}' is a strong performer at {_fmt_money(v['revenue'])} (+{v['revenue_vs_avg_pct']:.0f}% above average{margin_txt}).")
 
         for v in critical_segments[:4]:
-            negative_findings.append(f"{v['dimension'].title()} '{v['segment_name']}' is marked {v['verdict']}: {v['verdict_reason']}")
+            negative_findings.append(f"'{v['segment_name']}' needs attention: {v['verdict_reason']}")
 
         for v in at_risk_segments[:2]:
-            negative_findings.append(f"{v['dimension'].title()} '{v['segment_name']}' is softening: {v['verdict_reason']}")
+            negative_findings.append(f"'{v['segment_name']}' is slowing down: {v['verdict_reason']}")
 
         # Analyze periodic trends (MoM / Consecutive declines)
         if periods is not None and not periods.empty and len(periods) >= 3:
@@ -561,30 +567,30 @@ class DeterministicFallback:
             consecutive_decline_months = int(declines)
             if declines >= 2:
                 trend_quality = "Declining"
-                negative_findings.append(f"Revenue has dropped for {declines} consecutive periods towards the close of the dataset.")
-                root_causes.append(f"Consecutive period contraction ({declines} periods in a row) points to demand erosion or inventory bottlenecks rather than one-off noise.")
+                negative_findings.append(f"Sales dipped for {declines} months in a row near the end of your data.")
+                root_causes.append(f"Several months of lower sales ({declines} in a row) suggest slower customer demand or stock shortages.")
             elif p_values[-1] > p_values[0]:
                 trend_quality = "Improving"
-                positive_findings.append("Overall chronological trajectory is upward over the evaluated timeline.")
+                positive_findings.append("Sales are trending upward overall from start to finish.")
             else:
                 trend_quality = "Stable"
 
         # Formulate root causes & prescriptions
         if critical_segments:
             crit_names = ", ".join(f"'{c['segment_name']}'" for c in critical_segments[:2])
-            root_causes.append(f"Aggregate performance drag is primarily concentrated in {crit_names}.")
-            prescriptions.append(f"Conduct immediate price-elasticity review and cost audit on {crit_names} to restore baseline margins.")
+            root_causes.append(f"Lower results are mostly coming from {crit_names}.")
+            prescriptions.append(f"Check why {crit_names} had lower sales — look for cancelled orders, stock issues, or pricing.")
 
         discount_col = metric_columns.get("discount")
         if discount_col and profit_col:
             pair = frame[[discount_col, profit_col]].apply(pd.to_numeric, errors="coerce").dropna()
             if len(pair) >= 3 and float(pair[discount_col].corr(pair[profit_col])) < -0.15:
-                root_causes.append(f"Heavy discounting in {discount_col} is actively cannibalizing net {profit_col}.")
-                prescriptions.append(f"Cap promotional discount depth on low-margin SKUs to protect unit economics.")
+                root_causes.append("Big discounts are eating into your profits.")
+                prescriptions.append("Limit heavy discounts on lower-margin items to protect your earnings.")
 
         if passing_segments:
             top_seg = passing_segments[0]
-            prescriptions.append(f"Scale marketing budget and inventory allocation behind {top_seg['dimension'].title()} '{top_seg['segment_name']}', which delivers top volume.")
+            prescriptions.append(f"Keep your best sellers well-stocked and focus promotions on '{top_seg['segment_name']}'.")
 
         # Determine overall analyst verdict
         if len(critical_segments) >= 3 or (trend_quality == "Declining" and consecutive_decline_months >= 2):
