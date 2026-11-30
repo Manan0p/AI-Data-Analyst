@@ -121,14 +121,13 @@ def chat(
     current_user: str = Depends(require_current_user)
 ):
     d = get_dataset(body.dataset_id, owner_id=current_user)
-    # Persist user turn across all memory layers
-    memory.add(body.session_id, 'user', body.message, owner_id=current_user, dataset_id=body.dataset_id)
     all_data = {registry.table_name(i.id): i.frame for i in registry.list(owner_id=current_user)}
-    # L1 recent turns + L2 RAG semantic hits
+    # Fetch prior turns BEFORE appending the current user message so history is not duplicated
     recent_history = memory.get(body.session_id, owner_id=current_user, dataset_id=body.dataset_id)
     rag_context = memory.get_relevant(body.session_id, body.message, owner_id=current_user)
+    memory.add(body.session_id, 'user', body.message, owner_id=current_user, dataset_id=body.dataset_id)
     # L1 Redis Analytical Cache check (skip for conversational follow-ups)
-    is_first_turn = len(recent_history) <= 1
+    is_first_turn = len(recent_history) == 0
     cached_response = memory.get_query_cache(d.id, body.message, owner_id=current_user) if is_first_turn else None
     if cached_response and isinstance(cached_response, dict):
         response = AnalysisResponse(**cached_response)

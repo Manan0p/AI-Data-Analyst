@@ -42,11 +42,12 @@ def _build_chart_from_rows(
     if x_col is None or y_col is None:
         id_like = {"id", "ordernumber", "orderlinenumber", "postalcode", "phone", "zip", "zipcode", "qtr_id", "month_id", "year_id"}
         fallback_y = None
-        # Auto-detect: first non-numeric col as x, first non-ID numeric col as y
+        text_cols: list[str] = []
+        # Auto-detect: non-numeric cols as x candidates, first non-ID numeric col as y
         for col in cols:
             sample = rows[0][col]
-            if x_col is None and not isinstance(sample, (int, float)):
-                x_col = col
+            if not isinstance(sample, (int, float)):
+                text_cols.append(col)
             elif y_col is None and isinstance(sample, (int, float)):
                 low_col = str(col).lower()
                 if low_col in id_like or low_col.endswith("_id") or low_col.endswith("id"):
@@ -54,6 +55,9 @@ def _build_chart_from_rows(
                         fallback_y = col
                 else:
                     y_col = col
+        if x_col is None and text_cols:
+            # Prefer the text column with the most distinct labels (e.g. 'name' over 'type')
+            x_col = max(text_cols, key=lambda c: len({str(r.get(c)) for r in rows}))
         if y_col is None:
             y_col = fallback_y
         # Fallback: use first two columns
@@ -130,22 +134,19 @@ class PlannerAgent:
         )
         if is_broad_verdict_query and not has_specific_target:
             report = self.auto_analysis.run(dataset_id, working)
-            answer_parts = [
-                f"### 📊 Senior Analyst Verdict: **{report.analyst_verdict}**",
-                f"\n**Executive Overview**: {report.executive_summary}\n",
-            ]
+            answer_parts = [f"{report.executive_summary}\n"]
             if report.positive_findings:
-                pos_bullets = "\n".join(f"- ✅ {p}" for p in report.positive_findings[:3])
-                answer_parts.append(f"**Key Wins (What Went Well)**:\n{pos_bullets}\n")
+                pos_bullets = "\n".join(f"- {p}" for p in report.positive_findings[:3])
+                answer_parts.append(f"**What's Working Well:**\n{pos_bullets}\n")
             if report.negative_findings:
-                neg_bullets = "\n".join(f"- ⚠️ {n}" for n in report.negative_findings[:3])
-                answer_parts.append(f"**Risks & Underperformance (What Needs Attention)**:\n{neg_bullets}\n")
+                neg_bullets = "\n".join(f"- {n}" for n in report.negative_findings[:3])
+                answer_parts.append(f"**What Needs Attention:**\n{neg_bullets}\n")
             if report.root_causes:
-                root_bullets = "\n".join(f"- 🔍 {r}" for r in report.root_causes[:2])
-                answer_parts.append(f"**Root Cause Diagnosis**:\n{root_bullets}\n")
+                root_bullets = "\n".join(f"- {r}" for r in report.root_causes[:2])
+                answer_parts.append(f"**Likely Causes:**\n{root_bullets}\n")
             if report.prescriptions:
-                rx_bullets = "\n".join(f"- 💡 {rx}" for rx in report.prescriptions[:2])
-                answer_parts.append(f"**Analyst Prescriptions**:\n{rx_bullets}")
+                rx_bullets = "\n".join(f"- {rx}" for rx in report.prescriptions[:2])
+                answer_parts.append(f"**Suggested Next Steps:**\n{rx_bullets}")
 
             return AnalysisResponse(
                 answer="\n".join(answer_parts),

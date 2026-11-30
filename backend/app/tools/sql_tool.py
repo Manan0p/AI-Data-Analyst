@@ -6,7 +6,7 @@ import pandas as pd
 class SqlTool:
     """Executes read-only DuckDB SQL over registered DataFrames."""
 
-    _ALLOWED_PATTERN = re.compile(r"^\s*select\b", re.IGNORECASE)
+    _ALLOWED_PATTERN = re.compile(r"^\s*(select|with)\b", re.IGNORECASE)
     _FORBIDDEN_KEYWORDS = re.compile(
         r"\b(insert|update|delete|drop|create|alter|truncate|copy|attach|detach|load|install|call|pragma|"
         r"read_csv|read_csv_auto|read_parquet|read_json|read_json_auto|scan_parquet|scan_csv|parquet_scan|glob)\b",

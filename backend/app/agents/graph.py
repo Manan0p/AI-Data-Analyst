@@ -334,7 +334,7 @@ def execute_tool(state: AgentState) -> dict[str, Any]:
 
     except Exception as exc:
         logger.info("Tool %s failed with error: %s", tool, exc)
-        return {"error": str(exc), "tool_result": None}
+        return {"error": str(exc), "tool_result": None, "retries": state.get("retries", 0) + 1}
 
 
 def validate_result(state: AgentState) -> Literal["select_tool", "synthesize_answer", "fallback_deterministic"]:
@@ -401,13 +401,15 @@ def synthesize_answer(state: AgentState) -> dict[str, Any]:
             extra_context = f"Tool `{tool}` output:\n{json.dumps(result, default=str)[:2500]}"
 
         synth_prompt = (
-            "You are a Senior Strategic Data Analyst. Write a clear, concise, business-focused response in clean Markdown.\n"
+            "You are a helpful, plain-spoken Data Analyst talking directly to a business owner.\n"
+            "Write a clear, natural, conversational answer in clean Markdown.\n"
             "Guidelines:\n"
-            "- Start with a **Key Takeaway** (1-2 sentences with an opinionated business verdict).\n"
-            "- Follow with **Supporting Evidence** (bullet points citing exact numbers from the query results).\n"
-            "- End with **Recommended Actions** (1-2 concrete next steps).\n"
+            "- Answer the question directly right in the first sentence—do NOT use rigid templates like 'Senior Analyst Verdict: CRITICAL', 'Key Takeaway:', 'Supporting Evidence:', or 'Recommended Actions:'.\n"
+            "- Use simple, everyday English with no corporate or statistical jargon (avoid phrases like 'strategic intervention', 'peer average variance', 'CRITICAL', or 'AT_RISK').\n"
+            "- Present numbers clearly with concise bullet points so they are easy to scan.\n"
             "- If the user asks about a metric (e.g., profit margin, cost, COGS) that is NOT in the dataset columns, "
-            "explicitly state that the column is missing from the dataset and use the closest available proxy metrics.\n"
+            "simply mention that the column isn't in the file and share the closest available numbers.\n"
+            "- Optionally end with one short, natural follow-up question if it helps them explore further.\n"
             "- Never dump raw unformatted database rows.\n\n"
             f"<dataset_columns>{json.dumps(col_names)}</dataset_columns>\n"
             + (f"<conversation_history>\n{history_text}\n</conversation_history>\n" if history_text else "")
