@@ -19,7 +19,23 @@ else:
     engine_kwargs["pool_pre_ping"] = True
     engine_kwargs["pool_recycle"] = 300
 
-engine = create_engine(db_url, **engine_kwargs)
+# Attempt engine creation with fallback to psycopg2 if default / explicit driver fails
+try:
+    engine = create_engine(db_url, **engine_kwargs)
+    # Test dialect loader to catch driver import errors immediately on startup
+    _ = engine.dialect.dbapi
+except (ImportError, ModuleNotFoundError) as exc:
+    # If connection string requested psycopg (psycopg v3) or default driver failed, fall back to psycopg2
+    if "postgresql" in db_url and "psycopg2" not in db_url:
+        fallback_url = db_url
+        if "postgresql+psycopg://" in fallback_url:
+            fallback_url = fallback_url.replace("postgresql+psycopg://", "postgresql+psycopg2://", 1)
+        elif fallback_url.startswith("postgresql://"):
+            fallback_url = fallback_url.replace("postgresql://", "postgresql+psycopg2://", 1)
+        engine = create_engine(fallback_url, **engine_kwargs)
+    else:
+        raise exc
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 Base = declarative_base()
@@ -32,4 +48,3 @@ def get_db() -> Generator:
         yield db
     finally:
         db.close()
-
