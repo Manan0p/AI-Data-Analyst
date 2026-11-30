@@ -29,6 +29,133 @@ def _extract_last_message(state: AgentState) -> str:
     return str(last)
 
 
+def _format_conversation_history(state: AgentState, max_turns: int = 6) -> str:
+    """Format prior conversation turns (excluding the current question) for LLM context."""
+    messages = state.get("messages", [])
+    if len(messages) <= 1:
+        return ""
+    prior = messages[:-1][-max_turns:]
+    formatted: list[str] = []
+    for m in prior:
+        if isinstance(m, dict):
+            role = str(m.get("role", "user")).upper()
+            content = str(m.get("content", ""))
+        elif hasattr(m, "content"):
+            role = str(getattr(m, "type", "user")).upper()
+            content = str(m.content)
+        else:
+            role = "MSG"
+            content = str(m)
+        if len(content) > 1200:
+            content = content[:1200] + "... [truncated]"
+        formatted.append(f"{role}: {content}")
+    return "\n".join(formatted)
+
+
+def _is_conversational_followup(msg: str, history_text: str) -> bool:
+    """Detect pure rephrasing/explanation follow-ups that should use prior context directly."""
+    if not history_text.strip():
+        return False
+    low = msg.strip().lower()
+    if len(low) > 120:
+        return False
+    followup_phrases = (
+        "simple language",
+        "simpler",
+        "in simple",
+        "plain english",
+        "explain that",
+        "explain this",
+        "what does that mean",
+        "what does this mean",
+        "summarize",
+        "tl;dr",
+        "tldr",
+        "break that down",
+        "elaborate",
+        "tell me more",
+        "why is that",
+    )
+    return any(p in low for p in followup_phrases)
+
+
+def _call_llm_json(prompt: str) -> dict[str, Any] | None:
+    """Call Gemini for JSON output, falling back to Groq on failure."""
+    if settings.gemini_api_key:
+        try:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=settings.gemini_api_key)
+            response = client.models.generate_content(
+                model=settings.gemini_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.1,
+                ),
+            )
+            return json.loads(response.text)
+        except Exception as exc:
+            logger.warning("Gemini JSON call failed, trying Groq fallback: %s", exc)
+
+    if settings.groq_api_key:
+        try:
+            from groq import Groq
+
+            client = Groq(api_key=settings.groq_api_key)
+            completion = client.chat.completions.create(
+                model=settings.groq_model,
+                messages=[{"role": "user", "content": prompt}],
+                response_format={"type": "json_object"},
+                temperature=0.1,
+            )
+            text = completion.choices[0].message.content or "{}"
+            return json.loads(text)
+        except Exception as exc:
+            logger.warning("Groq JSON fallback failed: %s", exc)
+
+    return None
+
+
+def _call_llm_text(prompt: str) -> str | None:
+    """Call Gemini for narrative synthesis, falling back to Groq on failure."""
+    if settings.gemini_api_key:
+        try:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=settings.gemini_api_key)
+            response = client.models.generate_content(
+                model=settings.gemini_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=0.2),
+            )
+            text = (response.text or "").strip()
+            if text:
+                return text
+        except Exception as exc:
+            logger.warning("Gemini text synthesis failed, trying Groq fallback: %s", exc)
+
+    if settings.groq_api_key:
+        try:
+            from groq import Groq
+
+            client = Groq(api_key=settings.groq_api_key)
+            completion = client.chat.completions.create(
+                model=settings.groq_model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.2,
+            )
+            text = (completion.choices[0].message.content or "").strip()
+            if text:
+                return text
+        except Exception as exc:
+            logger.warning("Groq text synthesis failed: %s", exc)
+
+    return None
+
+
 def _get_primary_frame(state: AgentState) -> pd.DataFrame:
     datasets = state.get("datasets", {})
     primary_key = DatasetRegistry.table_name(state["dataset_id"])
@@ -62,58 +189,65 @@ def select_tool(state: AgentState) -> dict[str, Any]:
     intent = state.get("intent", "query")
     error = state.get("error")
     msg = _extract_last_message(state)
+    history_text = _format_conversation_history(state)
     primary_frame = _get_primary_frame(state)
     datasets = state.get("datasets", {})
     primary_table = DatasetRegistry.table_name(state["dataset_id"])
 
-    # If Gemini API key is available, use LLM for tool selection and argument formulation
-    if settings.gemini_api_key:
-        try:
-            from google import genai
-            from google.genai import types
+    if _is_conversational_followup(msg, history_text):
+        return {
+            "tool": "conversational",
+            "tool_args": {
+                "reasoning": "Answered follow-up using prior conversation context.",
+                "confidence": 0.9,
+            },
+        }
 
-            error_feedback = ""
-            if error:
-                error_feedback = (
-                    f"\n[ATTENTION: Previous tool execution failed with error: '{error}'. "
-                    "Analyze this error carefully, inspect the schema below, and fix the query/arguments.]\n"
-                )
-
-            system = (
-                "You are a Senior Strategic Data Analyst with deep expertise in retail and commercial sales performance. "
-                "Your job is not merely to fetch numbers, but to deliver OPINIONATED BUSINESS VERDICTS, assess performance, "
-                "identify commercial risks and upside, and prescribe concrete actions.\n\n"
-                "## Analytical Personality Guidelines:\n"
-                "1. Always issue a qualitative judgment (e.g. 'Strong performance', 'Critical margin drag', 'Softening trend', 'Loss-leader risk').\n"
-                "2. When showing metrics, benchmark them (compare to the average, highlight % variance, call out top vs bottom).\n"
-                "3. In 'answer', provide a structured, professional analyst writeup (include: Key Takeaway, Supporting Evidence, and 1-2 Recommended Actions).\n"
-                "4. Return valid JSON only with these exact keys: tool, sql, pandas, chart_type, x, y, answer, reasoning, confidence, assumptions, limitations.\n\n"
-                "## Tool Selection Rules:\n"
-                "- 'sql': For metrics, aggregations, comparisons, rankings, time-series, and counts.\n"
-                "- 'pandas': For complex pandas expressions.\n"
-                "- 'chart': When user asks to plot, chart, or visualize.\n"
-                "- 'profile': For dataset structural inquiries (rows, columns, nulls, duplicates).\n"
-                "- 'anomaly': For outlier/anomaly detection.\n"
-                "- 'statistics': For general descriptive statistics.\n"
-                f"{error_feedback}"
+    # If Gemini or Groq API key is available, use LLM for tool selection and argument formulation
+    if settings.gemini_api_key or settings.groq_api_key:
+        error_feedback = ""
+        if error:
+            error_feedback = (
+                f"\n[ATTENTION: Previous tool execution failed with error: '{error}'. "
+                "Analyze this error carefully, inspect the schema below, and fix the query/arguments.]\n"
             )
 
-            prompt = (
-                f"{system}\n"
-                f"<schema>{json.dumps(state.get('schema', {}))}</schema>\n"
-                f"<question>{msg}</question>"
-            )
+        system = (
+            "You are a Senior Strategic Data Analyst writing DuckDB SQL or Pandas queries to answer business questions.\n"
+            "Inspect the schema and conversation history carefully before writing SQL.\n"
+            "NEVER select raw unaggregated rows (`SELECT * ... LIMIT 10`) unless the user explicitly asks for sample rows.\n"
+            "Instead, write aggregated SQL (GROUP BY, SUM, AVG, COUNT, CASE WHEN) that directly answers the question.\n"
+            "Return valid JSON only with these exact keys: tool, sql, pandas, chart_type, x, y, reasoning, confidence.\n\n"
+            "## Tool Selection Rules:\n"
+            "- 'sql': For metrics, aggregations, comparisons, rankings, time-series, and counts.\n"
+            "- 'pandas': For complex pandas expressions.\n"
+            "- 'chart': When user asks to plot, chart, or visualize.\n"
+            "- 'profile': For dataset structural inquiries (rows, columns, nulls, duplicates).\n"
+            "- 'anomaly': For outlier/anomaly detection.\n"
+            "- 'statistics': For general descriptive statistics.\n"
+            "- 'conversational': ONLY if the question is a pure clarification/simplification of the previous answer.\n"
+            f"{error_feedback}"
+        )
 
-            client = genai.Client(api_key=settings.gemini_api_key)
-            response = client.models.generate_content(
-                model=settings.gemini_model,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.1,
-                ),
-            )
-            plan = json.loads(response.text)
+        schema_payload = state.get("schema")
+        if not schema_payload and not primary_frame.empty:
+            schema_payload = [{
+                "table": primary_table,
+                "rows": len(primary_frame),
+                "columns": [{"name": str(c), "dtype": str(primary_frame[c].dtype)} for c in primary_frame.columns],
+            }]
+
+        history_block = f"<conversation_history>\n{history_text}\n</conversation_history>\n" if history_text else ""
+        prompt = (
+            f"{system}\n"
+            f"Primary DuckDB table: {primary_table}\n"
+            f"<schema>{json.dumps(schema_payload or {})}</schema>\n"
+            f"{history_block}"
+            f"<question>{msg}</question>"
+        )
+
+        plan = _call_llm_json(prompt)
+        if isinstance(plan, dict):
             chosen_tool = plan.get("tool", "sql")
             tool_args = {
                 "sql": plan.get("sql", f"SELECT * FROM {primary_table} LIMIT 10"),
@@ -121,13 +255,11 @@ def select_tool(state: AgentState) -> dict[str, Any]:
                 "chart_type": plan.get("chart_type", "bar"),
                 "x": plan.get("x", ""),
                 "y": plan.get("y", None),
-                "answer": plan.get("answer", "Analysis executed."),
                 "reasoning": plan.get("reasoning", f"Selected {chosen_tool} tool."),
                 "confidence": plan.get("confidence", 0.85),
             }
             return {"tool": chosen_tool, "tool_args": tool_args}
-        except Exception as llm_exc:
-            logger.warning("LLM tool selection failed, using rule-based selection: %s", llm_exc)
+        logger.warning("Both Gemini and Groq tool selection failed, using rule-based selection.")
 
     # Deterministic fallback tool selection (used when offline or if LLM encounters issues)
     cols = list(primary_frame.columns)
@@ -189,6 +321,9 @@ def execute_tool(state: AgentState) -> dict[str, Any]:
             anomalies = AnomalyService().detect(primary_frame)
             result = {"anomalies": anomalies}
 
+        elif tool == "conversational":
+            result = {"conversational": True}
+
         else:
             # Descriptive statistics
             num = primary_frame.select_dtypes(include="number")
@@ -238,10 +373,55 @@ def synthesize_answer(state: AgentState) -> dict[str, Any]:
         chart_type = args.get("chart_type", "bar")
         chart = _build_chart_from_rows(rows, chart_type, x_hint=args.get("x"), y_hint=args.get("y"))
 
-    # Synthesize rich narrative answer if generic
-    raw_answer = str(args.get("answer") or "")
-    if not raw_answer or "Analysis executed" in raw_answer or "Analysis completed" in raw_answer:
-        if rows and isinstance(rows, list) and len(rows) > 0:
+    msg = _extract_last_message(state)
+    history_text = _format_conversation_history(state)
+    primary_frame = _get_primary_frame(state)
+    col_names = [str(c) for c in primary_frame.columns] if not primary_frame.empty else []
+
+    answer = ""
+    if settings.gemini_api_key or settings.groq_api_key:
+        sql_or_code = (
+            result.get("sql") or result.get("code")
+            if isinstance(result, dict)
+            else None
+        )
+        sample_rows = rows[:20] if isinstance(rows, list) else None
+        extra_context = ""
+        if tool == "conversational":
+            extra_context = (
+                "The user is asking a follow-up question about the previous response in <conversation_history>. "
+                "Rewrite or clarify the previous insight in simple, plain English without inventing new numbers."
+            )
+        elif sample_rows is not None:
+            extra_context = (
+                f"Executed `{sql_or_code or tool}` and got {len(rows)} row(s). "
+                f"Sample/Result rows:\n{json.dumps(sample_rows, default=str)}"
+            )
+        elif isinstance(result, dict):
+            extra_context = f"Tool `{tool}` output:\n{json.dumps(result, default=str)[:2500]}"
+
+        synth_prompt = (
+            "You are a Senior Strategic Data Analyst. Write a clear, concise, business-focused response in clean Markdown.\n"
+            "Guidelines:\n"
+            "- Start with a **Key Takeaway** (1-2 sentences with an opinionated business verdict).\n"
+            "- Follow with **Supporting Evidence** (bullet points citing exact numbers from the query results).\n"
+            "- End with **Recommended Actions** (1-2 concrete next steps).\n"
+            "- If the user asks about a metric (e.g., profit margin, cost, COGS) that is NOT in the dataset columns, "
+            "explicitly state that the column is missing from the dataset and use the closest available proxy metrics.\n"
+            "- Never dump raw unformatted database rows.\n\n"
+            f"<dataset_columns>{json.dumps(col_names)}</dataset_columns>\n"
+            + (f"<conversation_history>\n{history_text}\n</conversation_history>\n" if history_text else "")
+            + f"<question>{msg}</question>\n"
+            + f"<tool_output>\n{extra_context}\n</tool_output>"
+        )
+        answer = _call_llm_text(synth_prompt) or ""
+
+    # Deterministic fallback formatting if both LLMs are unavailable
+    if not answer:
+        raw_answer = str(args.get("answer") or "")
+        if raw_answer and "Analysis executed" not in raw_answer and "Analysis completed" not in raw_answer:
+            answer = raw_answer
+        elif rows and isinstance(rows, list) and len(rows) > 0:
             lines = []
             for r in rows[:8]:
                 row_str = ", ".join(f"{k}: **{v}**" for k, v in r.items())
@@ -250,8 +430,6 @@ def synthesize_answer(state: AgentState) -> dict[str, Any]:
             answer = f"Found **{len(rows)}** records matching your query:\n\n{summary_text}"
         else:
             answer = f"Analysis completed successfully using {tool}."
-    else:
-        answer = raw_answer
 
     final_resp = AnalysisResponse(
         answer=answer,

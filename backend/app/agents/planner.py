@@ -40,13 +40,22 @@ def _build_chart_from_rows(
     y_col = str(y_hint) if y_hint and str(y_hint) in cols else None
 
     if x_col is None or y_col is None:
-        # Auto-detect: first non-numeric col as x, first numeric as y
+        id_like = {"id", "ordernumber", "orderlinenumber", "postalcode", "phone", "zip", "zipcode", "qtr_id", "month_id", "year_id"}
+        fallback_y = None
+        # Auto-detect: first non-numeric col as x, first non-ID numeric col as y
         for col in cols:
             sample = rows[0][col]
             if x_col is None and not isinstance(sample, (int, float)):
                 x_col = col
             elif y_col is None and isinstance(sample, (int, float)):
-                y_col = col
+                low_col = str(col).lower()
+                if low_col in id_like or low_col.endswith("_id") or low_col.endswith("id"):
+                    if fallback_y is None:
+                        fallback_y = col
+                else:
+                    y_col = col
+        if y_col is None:
+            y_col = fallback_y
         # Fallback: use first two columns
         if x_col is None:
             x_col = cols[0]
@@ -346,7 +355,7 @@ class GeminiPlannerAgent(PlannerAgent):
         if deterministic is not None:
             return deterministic
 
-        if not settings.gemini_api_key:
+        if not settings.gemini_api_key and not settings.groq_api_key:
             return self.respond(primary_id, primary, message)
 
         try:

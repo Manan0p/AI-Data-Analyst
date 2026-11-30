@@ -5,9 +5,12 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, use, useEffect, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { api } from '@/services/api';
 import { Analysis } from '@/types';
 import { useAuth } from '@/store/useAuth';
+import { useChatStore } from '@/store/useChatStore';
 
 const Chart = dynamic(() => import('@/components/Chart'), { ssr: false });
 
@@ -75,13 +78,19 @@ function AnalysePageContent({ id }: { id: string }) {
 
   const dataset = datasets?.find((d) => d.id === id);
   const [question, setQuestion] = useState(searchParams?.get('q') ?? '');
-  const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; content: string; analysis?: Analysis }[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
   const [activeRightTab, setActiveRightTab] = useState<'chart' | 'table' | 'code'>('chart');
-  const [selectedAnalysis, setSelectedAnalysis] = useState<Analysis | null>(null);
   const [clearingHistory, setClearingHistory] = useState(false);
-  const [historyLoaded, setHistoryLoaded] = useState(false);
+
+  const messages = useChatStore((s) => s.messagesByDataset[id] ?? []);
+  const loading = useChatStore((s) => !!s.loadingByDataset[id]);
+  const error = useChatStore((s) => s.errorByDataset[id] ?? '');
+  const selectedAnalysis = useChatStore((s) => s.selectedAnalysisByDataset[id] ?? null);
+  const historyLoaded = useChatStore((s) => !!s.historyLoadedByDataset[id]);
+  const loadHistory = useChatStore((s) => s.loadHistory);
+  const sendMessage = useChatStore((s) => s.sendMessage);
+  const clearChat = useChatStore((s) => s.clearChat);
+  const setStoreSelectedAnalysis = useChatStore((s) => s.setSelectedAnalysis);
+  const setSelectedAnalysis = (analysis: Analysis | null) => setStoreSelectedAnalysis(id, analysis);
 
   // Deterministic session ID for this dataset (persists across visits/reloads)
   const sessionStorageKey = `insightforge_chat_session_${id}`;
@@ -100,37 +109,21 @@ function AnalysePageContent({ id }: { id: string }) {
 
   useEffect(() => {
     if (!sessionId) return;
-    let isMounted = true;
-    api.chatHistory(sessionId)
-      .then((history) => {
-        if (!isMounted) return;
-        if (Array.isArray(history) && history.length > 0) {
-          setMessages(history);
-          const lastAssistant = [...history].reverse().find((m) => m.role === 'assistant' && m.analysis);
-          if (lastAssistant?.analysis) {
-            setSelectedAnalysis(lastAssistant.analysis);
-            const rows = getRowsFromAnalysis(lastAssistant.analysis);
-            if (lastAssistant.analysis.chart) {
-              setActiveRightTab('chart');
-            } else if (rows && rows.length > 0) {
-              setActiveRightTab('table');
-            } else if (lastAssistant.analysis.generated_sql || lastAssistant.analysis.generated_pandas) {
-              setActiveRightTab('code');
-            }
-          }
-        }
-      })
-      .catch((err) => {
-        console.error('Failed to load chat history:', err);
-      })
-      .finally(() => {
-        if (isMounted) setHistoryLoaded(true);
-      });
+    loadHistory(id, sessionId);
+  }, [id, sessionId, loadHistory]);
 
-    return () => {
-      isMounted = false;
-    };
-  }, [sessionId]);
+  // Sync right-hand inspector tab when selectedAnalysis changes
+  useEffect(() => {
+    if (!selectedAnalysis) return;
+    const rows = getRowsFromAnalysis(selectedAnalysis);
+    if (selectedAnalysis.chart) {
+      setActiveRightTab('chart');
+    } else if (rows && rows.length > 0) {
+      setActiveRightTab('table');
+    } else if (selectedAnalysis.generated_sql || selectedAnalysis.generated_pandas) {
+      setActiveRightTab('code');
+    }
+  }, [selectedAnalysis]);
 
   // Auto-fire from query param
   useEffect(() => {
@@ -148,16 +141,9 @@ function AnalysePageContent({ id }: { id: string }) {
     const promptToSend = queryText || question;
     if (!promptToSend.trim() || loading || !sessionId) return;
     const q = promptToSend.trim();
-    setMessages((m) => [...m, { role: 'user', content: q }]);
     setQuestion('');
-    setLoading(true);
-    setError('');
-
-    try {
-      const res = await api.chat(id, q, sessionId);
-      setMessages((m) => [...m, { role: 'assistant', content: res.answer, analysis: res }]);
-      setSelectedAnalysis(res);
-
+    const res = await sendMessage(id, q, sessionId);
+    if (res) {
       const rows = getRowsFromAnalysis(res);
       if (res.chart) {
         setActiveRightTab('chart');
@@ -166,10 +152,6 @@ function AnalysePageContent({ id }: { id: string }) {
       } else if (res.generated_sql || res.generated_pandas) {
         setActiveRightTab('code');
       }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Analysis failed');
-    } finally {
-      setLoading(false);
     }
   }
 
@@ -184,11 +166,7 @@ function AnalysePageContent({ id }: { id: string }) {
     if (clearingHistory) return;
     setClearingHistory(true);
     try {
-      await api.clearChatHistory(sessionId);
-      setMessages([]);
-      setSelectedAnalysis(null);
-    } catch {
-      // silently ignore
+      await clearChat(id, sessionId);
     } finally {
       setClearingHistory(false);
     }
@@ -350,8 +328,27 @@ function AnalysePageContent({ id }: { id: string }) {
                           </div>
 
                           {/* Synthesis Text */}
-                          <div className="font-body-md text-body-md text-on-surface leading-relaxed whitespace-pre-wrap">
-                            {m.content}
+                          <div className="font-body-md text-body-md text-on-surface leading-relaxed space-y-2">
+                            <ReactMarkdown
+                              remarkPlugins={[remarkGfm]}
+                              components={{
+                                h1: ({ children }) => <h3 className="text-base font-bold text-on-surface mt-2 mb-1">{children}</h3>,
+                                h2: ({ children }) => <h3 className="text-base font-bold text-on-surface mt-2 mb-1">{children}</h3>,
+                                h3: ({ children }) => <h4 className="text-sm font-bold text-on-surface mt-2 mb-1">{children}</h4>,
+                                p: ({ children }) => <p className="leading-relaxed">{children}</p>,
+                                ul: ({ children }) => <ul className="list-disc pl-5 space-y-1">{children}</ul>,
+                                ol: ({ children }) => <ol className="list-decimal pl-5 space-y-1">{children}</ol>,
+                                li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+                                strong: ({ children }) => <strong className="font-semibold text-on-surface">{children}</strong>,
+                                code: ({ children }) => (
+                                  <code className="px-1.5 py-0.5 rounded bg-surface-container-high font-code-sm text-xs">
+                                    {children}
+                                  </code>
+                                ),
+                              }}
+                            >
+                              {m.content}
+                            </ReactMarkdown>
                           </div>
 
                           {/* Inline Table of Returned Rows */}
