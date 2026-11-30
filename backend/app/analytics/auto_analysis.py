@@ -602,11 +602,31 @@ class DeterministicFallback:
         else:
             analyst_verdict = "HEALTHY"
 
+        # Build distinct, plain-English questions for the AI Chat ("Ask the AI Analyst")
+        suggested_questions: list[str] = []
+        if critical_segments:
+            seg = critical_segments[0]["segment_name"]
+            dim_lbl = str(critical_segments[0]["dimension"]).replace("_", " ").lower()
+            suggested_questions.append(f"Why is {dim_lbl} '{seg}' underperforming, and which items inside it are hurting results?")
+        if passing_segments:
+            top_seg = passing_segments[0]["segment_name"]
+            dim_lbl = str(passing_segments[0]["dimension"]).replace("_", " ").lower()
+            suggested_questions.append(f"What are the top-selling products and regions inside '{top_seg}'?")
+        if periods is not None and not periods.empty:
+            peak_p = periods["sum"].idxmax()
+            worst_p = periods["sum"].idxmin()
+            suggested_questions.append(f"What changed between our best month ({peak_p}) and slowest month ({worst_p})?")
+        if discount_col and profit_col:
+            suggested_questions.append("Which products or regions have the highest discounts and lowest profit?")
+        elif target_measure:
+            suggested_questions.append(f"Show the top 5 products by {str(target_measure).replace('_', ' ').lower()}.")
+
         return {
             "executive_summary": " ".join(summary_parts),
             "trend_story": cards[2]["body"] if len(cards) > 2 else None,
             "insight_cards": cards[:8],
             "recommendations": list(dict.fromkeys(recommendations + prescriptions))[:6],
+            "suggested_questions": list(dict.fromkeys(suggested_questions))[:4],
             "actions": [{"priority": "high" if card.get("severity") == "critical" else "medium", "action": card.get("recommendation") or rec} for card, rec in zip(cards, list(dict.fromkeys(recommendations)))] if recommendations else [],
             "anomaly_note": next((card["body"] for card in cards if card.get("severity") in {"warning", "critical"}), None),
             "performance_verdicts": verdicts[:12],
@@ -651,6 +671,7 @@ class AutoAnalysisEngine:
             insights=cards,
             charts=stat_result["charts"],
             recommendations=fallback["recommendations"],
+            suggested_questions=fallback.get("suggested_questions", []),
             actions=fallback.get("actions", []),
             key_metrics=stat_result["key_metrics"],
             domain=understanding["domain"],

@@ -125,6 +125,7 @@ class AutoAnalysisResponse(BaseModel):
     insights: list[InsightCard] = Field(default_factory=list)
     charts: list[dict[str, Any]] = Field(default_factory=list)
     recommendations: list[str] = Field(default_factory=list)
+    suggested_questions: list[str] = Field(default_factory=list)
     actions: list[dict[str, Any]] = Field(default_factory=list)
     key_metrics: dict[str, Any] = Field(default_factory=dict)
     domain: str = "generic"

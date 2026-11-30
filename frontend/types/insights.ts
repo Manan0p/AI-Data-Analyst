@@ -51,6 +51,7 @@ export interface AutoAnalysis {
   insights: InsightCard[];
   charts: AutoAnalysisChart[];
   recommendations: string[];
+  suggested_questions?: string[];
   actions?: { priority: string; action: string }[];
   key_metrics?: Record<string, unknown>;
   domain?: string;

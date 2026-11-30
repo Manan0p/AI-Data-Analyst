@@ -469,12 +469,12 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
                     <span>Ask the AI Analyst</span>
                   </div>
                   <div className="flex flex-col gap-space-xs">
-                    {(report?.recommendations && report.recommendations.length > 0
-                      ? report.recommendations
+                    {(report?.suggested_questions && report.suggested_questions.length > 0
+                      ? report.suggested_questions
                       : [
-                          'Breakdown sales by top performing category',
-                          'Analyze monthly revenue growth velocity',
-                          'Detect high leverage customer cohorts',
+                          'Which products bring in the most sales?',
+                          'How have monthly sales changed over time?',
+                          'Which regions or categories are underperforming?',
                         ]
                     ).map((rec, idx) => (
                       <Link

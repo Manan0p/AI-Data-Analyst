@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, use, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -75,9 +75,10 @@ const SUGGESTIONS = [
 ];
 
 function AnalysePageContent({ id }: { id: string }) {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
-  const { data: datasets, isLoading: datasetsLoading } = useQuery({ queryKey: ['datasets', user?.id], queryFn: api.datasets, enabled: !!user });
+  const { data: datasets } = useQuery({ queryKey: ['datasets', user?.id], queryFn: api.datasets, enabled: !!user });
 
   const dataset = datasets?.find((d) => d.id === id);
   const [question, setQuestion] = useState(searchParams?.get('q') ?? '');
@@ -101,6 +102,7 @@ function AnalysePageContent({ id }: { id: string }) {
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const firedQueryRef = useRef<string | null>(null);
 
   // Load chat history from backend (Redis / DB) on mount
   useEffect(() => {
@@ -128,13 +130,23 @@ function AnalysePageContent({ id }: { id: string }) {
     }
   }, [selectedAnalysis]);
 
-  // Auto-fire from query param
+  // Auto-fire from query param immediately once sessionId is ready
   useEffect(() => {
     const q = searchParams?.get('q');
-    if (q && dataset && historyLoaded) {
-      setQuestion(q);
+    if (q && sessionId && firedQueryRef.current !== q) {
+      firedQueryRef.current = q;
+      setQuestion('');
+      sendMessage(id, q, sessionId).then((res) => {
+        if (res) {
+          const rows = getRowsFromAnalysis(res);
+          if (res.chart) setActiveRightTab('chart');
+          else if (rows && rows.length > 0) setActiveRightTab('table');
+          else if (res.generated_sql || res.generated_pandas) setActiveRightTab('code');
+        }
+      });
+      router.replace(`/analyse/${id}`);
     }
-  }, [searchParams, dataset, historyLoaded]);
+  }, [searchParams, sessionId, id, sendMessage, router]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -173,10 +185,6 @@ function AnalysePageContent({ id }: { id: string }) {
     } finally {
       setClearingHistory(false);
     }
-  }
-
-  if (datasetsLoading) {
-    return <AnalyseSkeleton />;
   }
 
   const selectedRows = getRowsFromAnalysis(selectedAnalysis);
@@ -581,7 +589,7 @@ function AnalysePageContent({ id }: { id: string }) {
 export default function AnalysePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   return (
-    <Suspense fallback={<div className="p-8 text-center text-sm font-code-sm">Loading Agent Analyst...</div>}>
+    <Suspense fallback={<AnalyseSkeleton />}>
       <AnalysePageContent id={id} />
     </Suspense>
   );

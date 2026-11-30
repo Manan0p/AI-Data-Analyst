@@ -122,8 +122,13 @@ class PlannerAgent:
         revenue = metrics.get("revenue") or metrics.get("primary")
         profit = metrics.get("profit")
 
-        # Diagnostic & Performance questions: "what is wrong", "diagnose", "verdict", "what went well", "performance"
-        if any(term in lower for term in ("wrong", "issue", "problem", "diagnos", "verdict", "went well", "positive", "negative", "prescrib", "recommend", "action")):
+        # Diagnostic & Performance questions: only intercept broad dataset-wide verdict requests
+        has_specific_target = "'" in lower or '"' in lower or lower.startswith("why ") or " why " in lower or "check why" in lower
+        is_broad_verdict_query = any(
+            term in lower
+            for term in ("what is wrong", "what's wrong", "diagnos", "verdict", "went well", "overall performance", "positive and negative")
+        )
+        if is_broad_verdict_query and not has_specific_target:
             report = self.auto_analysis.run(dataset_id, working)
             answer_parts = [
                 f"### 📊 Senior Analyst Verdict: **{report.analyst_verdict}**",
